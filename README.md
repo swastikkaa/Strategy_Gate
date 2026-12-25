@@ -3,7 +3,11 @@
 An end-to-end prototype that takes a **plain-English trading strategy**, asks an LLM to write **Backtrader** code for it, and then **checks the result in four stages** instead of only asking "does the code run?". It then shows a trader-friendly report with the build score, return, risk, trades and the generated Python code.
 
 Built by third-year B.Tech students at Thapar Institute of Engineering and Technology as part of a Finance + Technology elective in collaboration with FuturesFirst.
-Team: _add names here_
+Team: 
+Team:
+- Swastika Singh ([@github-id](https://github.com/swastikkaa)
+- Bhuvik Garg ([@github-id](https://github.com/bhuvikgarg))
+- Mridul Gupta([@github-id](https://github.com/guptad233))
 
 > **Research question:** How reliably can large language models translate natural-language trading instructions into executable strategies that correctly implement the intended financial logic?
 
