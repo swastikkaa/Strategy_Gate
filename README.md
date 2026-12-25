@@ -1,4 +1,4 @@
-# Strategy_Gate: Can an LLM turn a trading idea into code that really does what you asked?
+# Can an LLM turn a trading idea into code that really does what you asked?
 
 An end-to-end prototype that takes a **plain-English trading strategy**, asks an LLM to write **Backtrader** code for it, and then **checks the result in four stages** instead of only asking "does the code run?". It then shows a trader-friendly report with the build score, return, risk, trades and the generated Python code.
 
