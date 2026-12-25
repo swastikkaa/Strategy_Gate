@@ -1,0 +1,21 @@
+# secrets: never commit these
+.env
+*.key
+
+# price data (download with prepare_data.py)
+data/
+
+# strategies made in the app or by generate_strategy.py
+generated/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
