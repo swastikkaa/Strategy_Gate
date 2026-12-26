@@ -5,9 +5,10 @@ An end-to-end prototype that takes a **plain-English trading strategy**, asks an
 Built by third-year B.Tech students at Thapar Institute of Engineering and Technology as part of a Finance + Technology elective in collaboration with FuturesFirst.
 Team: 
 Team:
-- Swastika Singh ([@github-id](https://github.com/swastikkaa)
+- Swastika Singh ([@github-id](https://github.com/swastikkaa))
 - Bhuvik Garg ([@github-id](https://github.com/bhuvikgarg))
 - Mridul Gupta([@github-id](https://github.com/guptad233))
+- Bhavyam Misra([@github-id](https://github.com/bhavyammisra))
 
 > **Research question:** How reliably can large language models translate natural-language trading instructions into executable strategies that correctly implement the intended financial logic?
 
