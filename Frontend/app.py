@@ -2,10 +2,12 @@
 
 Run:   python -m streamlit run app.py
 Needs: pip install streamlit pandas numpy altair groq backtrader     and   set GROQ_API_KEY=your-key
-Uses:  data/clean/CL_daily.csv (from prepare_data.py), run_backtest.py, generate_strategy.py, validate_strategy.py
+Uses:  CL_daily.csv (from prepare_data.py) and, from the Backend folder, run_backtest.py, generate_strategy.py,
+       validate_strategy.py, market_data.py (live prices and news)
 """
 import html
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -14,11 +16,17 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "Backend"))  # so this works however the app is started
+
 import generate_strategy as gen
+import market_data as md
 import validate_strategy as val
 from run_backtest import CASH, COMMISSION, CONTRACT_SIZE, MARGIN
 
-DATA = Path(val.DEFAULT_CSV)
+DATA_DIR = ROOT / ("Data" if (ROOT / "Data").exists() else "data") / "clean"
+DATA = DATA_DIR / "CL_daily.csv"            # fixed 2021-2025 file
+LIVE_DATA = DATA_DIR / "CL_daily_live.csv"  # 2021 up to the last finished day
 JUDGE_MODEL = "openai/gpt-oss-120b"
 GREEN, RED, AMBER, TEAL, GREY = "#22c55e", "#ef4444", "#f59e0b", "#14b8a6", "#9ca3af"
 
@@ -35,7 +43,7 @@ EXAMPLES = {
 CHECKS = [
     ("compilation", "The code is valid and safe",
      "We check that the AI wrote real Python, uses only approved tools, and has the structure our testing engine needs."),
-    ("backtest", "It survives a replay of 5 years of oil prices",
+    ("backtest", "It survives a replay of past oil prices",
      "A backtest replays history day by day, as if you had traded these rules back then. We check it runs without crashing."),
     ("trade", "It actually trades",
      "A strategy whose rules never trigger is useless, so we check that it placed at least one trade."),
@@ -120,8 +128,8 @@ def step(number, title, subtitle=""):
 
 
 @st.cache_data
-def load_prices(modified_time):
-    df = pd.read_csv(DATA, index_col="datetime", parse_dates=True)
+def load_prices(path, modified_time):
+    df = pd.read_csv(path, index_col="datetime", parse_dates=True)
     return df["close"]
 
 
@@ -253,6 +261,67 @@ def trades_chart(s, close):
     return (line + points).properties(height=320, width="container")
 
 
+# ----------------------------------------------------------------------------- live markets and news
+@st.cache_data(ttl=300, show_spinner=False)
+def live_quotes():
+    quotes = md.get_quotes()
+    if not quotes:
+        raise ValueError("no quotes")  # raising means a failure is not cached
+    return quotes
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def live_news():
+    return md.get_news()
+
+
+def market_panel():
+    with st.expander("🌍 Markets and oil news right now", expanded=True):
+        if st.button("Refresh"):
+            live_quotes.clear()
+            live_news.clear()
+            st.session_state.pop("news_summary", None)
+
+        try:
+            quotes = live_quotes()
+        except Exception:
+            quotes = []
+            st.info("Live prices are not available right now.")
+        for start in range(0, len(quotes), 3):
+            for col, q in zip(st.columns(3), quotes[start:start + 3]):
+                col.metric(q["name"], f"{q['price']:,.2f}", f"{q['change']:+.2%}")
+        if quotes:
+            st.caption(f"Yahoo Finance, may be delayed. Latest bar: {max(q['date'] for q in quotes):%d %b %Y}.")
+
+        try:
+            news = live_news()
+        except Exception:
+            news = []
+        if not news:
+            st.info("News is not available right now.")
+            return
+        st.markdown("**Latest headlines**")
+        rows = ""
+        for n in news:
+            when = f" · {n['time']:%d %b}" if n["time"] else ""
+            rows += (f'<li><a href="{html.escape(n["link"])}" target="_blank">{html.escape(n["title"])}</a> '
+                     f'<span style="opacity:.65">({html.escape(n["source"])}{when})</span></li>')
+        st.markdown(f'<ul class="caveats">{rows}</ul>', unsafe_allow_html=True)
+
+        if os.environ.get("GROQ_API_KEY") and st.button("Summarise the news with AI"):
+            try:
+                from groq import Groq
+
+                with st.spinner("Reading the headlines..."):
+                    st.session_state["news_summary"] = md.summarise_news(Groq(), news, JUDGE_MODEL)
+            except Exception as e:
+                st.warning(f"Could not summarise the news ({type(e).__name__}).")
+        if st.session_state.get("news_summary"):
+            st.markdown(st.session_state["news_summary"].replace("$", "\\$"))
+            st.caption("AI summary of headlines only. It can be wrong, is not used in the backtest, "
+                       "and is not advice.")
+
+
 # ----------------------------------------------------------------------------- the report
 def check_texts(stage, status, message, result, n_days):
     metrics = result["metrics"] or {}
@@ -267,7 +336,7 @@ def check_texts(stage, status, message, result, n_days):
             still_open = metrics.get("trades_open", 0)
             extra = f" ({still_open} still open at the end)" if still_open else ""
             return f"Passed. It placed {metrics.get('trades_placed', 0)} trades{extra}."
-        return "Failed. Its rules never triggered on 5 years of prices." if status == "fail" else "Not reached."
+        return "Failed. Its rules never triggered on these prices." if status == "fail" else "Not reached."
     if status == "pass":
         return f"Passed. AI reviewer: “{message}”"
     if status == "fail":
@@ -285,7 +354,7 @@ def help_for_failure(stage, message):
         return ("The code crashed while replaying prices. This usually means the AI used a feature of the testing "
                 "library that does not exist. Try again, or name the indicators and settings explicitly.")
     if stage == "trade":
-        return ("The rules never triggered on 5 years of oil prices. Often the conditions are too strict or can never be "
+        return ("The rules never triggered on these oil prices. Often the conditions are too strict or can never be "
                 "true together. Try loosening a threshold or removing one condition.")
     return "The code runs, but it does not seem to do what you described. Read the reviewer's comment above and rephrase."
 
@@ -296,7 +365,7 @@ def render_report(report):
     series = result["series"]
     # performance of code that does not match the user's idea would be misleading, so it is not shown
     has_performance = bool(series) and stages["trade"]["status"] == "pass" and stages["judge"]["status"] != "fail"
-    stats = compute_stats(series, load_prices(DATA.stat().st_mtime)) if has_performance else None
+    stats = compute_stats(series, load_prices(report['data'], Path(report['data']).stat().st_mtime)) if has_performance else None
     n_days = len(series["equity"]) if series else 0
     passed = sum(stages[name]["status"] == "pass" for name, _, _ in CHECKS)
     failed_stage = result["first_failure"]
@@ -407,7 +476,7 @@ def render_report(report):
             ("Best / worst trade", f"{money(s['best'], True)}", f"Worst: {money(s['worst'], True)}"),
             ("Longest losing streak", f"{s['loss_streak']} trades", "In a row", "warn" if s["loss_streak"] >= 5 else ""),
         ])
-        st.altair_chart(trades_chart(s, load_prices(DATA.stat().st_mtime)))
+        st.altair_chart(trades_chart(s, load_prices(report['data'], Path(report['data']).stat().st_mtime)))
         st.caption("Green ▲ marks where a trade was entered, red ▼ where it was closed.")
         open_now = (result["metrics"] or {}).get("trades_open", 0)
         if open_now:
@@ -422,13 +491,13 @@ def render_report(report):
     # step 6: caveats
     step(6, "Read this before trusting the numbers", "A replay of the past is not a promise about the future.")
     points = [
-        "**Past results do not predict the future.** Markets change; a rule that worked for 5 years can stop working.",
+        "**Past results do not predict the future.** Markets change; a rule that worked before can stop working.",
         f"**Simple trading assumptions:** 1 contract (1,000 barrels), {money(CASH)} starting money, about ${COMMISSION:.2f} fee per "
         f"contract per trade and ${MARGIN:,} margin. These are placeholders, not a broker's real terms. "
         "Slippage (getting a slightly worse price) is not included.",
         "**Oil data is a stitched series.** Futures contracts expire, so the price history joins one contract to the "
         "next. The joins can create jumps that did not really earn or lose money, so treat results as approximate.",
-        "**One market, about 5 years.** That is a small test. Do not assume it would work on gold, rates or other periods.",
+        f"**One market, about {s['years']:.0f} years.** That is a small test. Do not assume it would work on gold, rates or other periods.",
         "**The AI reviewer can make mistakes.** Check the code in the last section yourself.",
     ]
     if s["n"] and s["n"] < 30:
@@ -447,10 +516,12 @@ def show_code(code, number):
 # ----------------------------------------------------------------------------- page
 st.markdown(
     '<div class="hero"><h1>📈 Strategy Lab</h1>'
-    "<p>Describe a trading idea in plain English. We build it, test it on 5 years of crude oil prices, "
+    "<p>Describe a trading idea in plain English. We build it, test it on years of crude oil prices, "
     "and show you what you could have earned, and what you could have lost.</p>"
-    '<div class="tag">WTI crude oil futures · daily prices · January 2021 to December 2025</div></div>',
+    '<div class="tag">WTI crude oil futures · daily prices · from January 2021 · live markets and news</div></div>',
     unsafe_allow_html=True)
+
+market_panel()
 
 if "idea" not in st.session_state:
     st.session_state["idea"] = ""
@@ -468,29 +539,45 @@ st.caption("Or try an example:")
 for col, (label, text) in zip(st.columns(len(EXAMPLES)), EXAMPLES.items()):
     col.button(label, on_click=use_example, args=(text,), width="stretch")
 
+period = st.radio("Test on", ["2021 to 2025 (fixed)", "2021 to today (latest prices)"], horizontal=True,
+                  help="The fixed period gives repeatable results. The latest option downloads new prices first.")
+
 if st.button("Evaluate strategy", type="primary"):
+    use_live = period.startswith("2021 to today")
     idea = st.session_state["idea"].strip()
     if len(idea) < 15:
         st.warning("Please describe your strategy in a sentence or two.")
     elif not os.environ.get("GROQ_API_KEY"):
         st.error("The AI key is missing. Set GROQ_API_KEY in the same window you start this app from.")
-    elif not DATA.exists():
+    elif not use_live and not DATA.exists():
         st.error(f"Price data not found ({DATA}). Run prepare_data.py first.")
     else:
         try:
             from groq import Groq
 
             with st.status("Evaluating your strategy. This takes about 30 seconds.", expanded=True) as status:
+                data_path = DATA
+                if use_live:
+                    st.write("📡 Downloading the latest oil prices...")
+                    try:
+                        md.update_prices(LIVE_DATA)
+                        data_path = LIVE_DATA
+                    except Exception as e:
+                        fallback = LIVE_DATA if LIVE_DATA.exists() else DATA
+                        if not fallback.exists():
+                            raise
+                        data_path = fallback
+                        st.warning(f"Could not download new prices ({type(e).__name__}). Using saved data instead.")
                 st.write("✍️ The AI is writing your strategy code...")
                 answer = gen.generate(Groq(), idea, gen.DEFAULT_MODEL)
                 code = gen.extract_code(answer)
                 Path("generated").mkdir(exist_ok=True)
                 path = Path("generated") / f"live_{datetime.now():%Y%m%d_%H%M%S}.py"
                 path.write_text(code, encoding="utf-8")
-                st.write("🔍 Checking the code, then replaying 5 years of oil prices...")
-                result = val.validate(path, str(DATA), idea, True, JUDGE_MODEL)
+                st.write("🔍 Checking the code, then replaying past oil prices...")
+                result = val.validate(path, str(data_path), idea, True, JUDGE_MODEL)
                 status.update(label="Done. Your report is below.", state="complete", expanded=False)
-            st.session_state["report"] = {"idea": idea, "code": code, "result": result}
+            st.session_state["report"] = {"idea": idea, "code": code, "result": result, "data": str(data_path)}
         except SystemExit:
             st.session_state.pop("report", None)
             st.error("The AI gave no usable answer. Please try again.")

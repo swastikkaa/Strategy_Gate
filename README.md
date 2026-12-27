@@ -136,6 +136,13 @@ It should print about 1,251 rows and 13 trades for the 20/50 moving average cros
 python -m streamlit run app.py
 ```
 
+### Live markets and news
+The app also shows current prices (oil, gas, gold, dollar index, S&P 500) and the latest oil headlines, with an
+optional AI summary. No new API key is needed: prices come from Yahoo Finance and headlines from Google News RSS.
+Choose **2021 to today** to backtest on the latest prices; they are saved in `CL_daily_live.csv`, so the fixed
+file used for the experiment does not change. News is for information only and is not part of the backtest.
+Test the data sources alone with `python Backend/market_data.py`.
+
 ### Other commands
 ```bash
 # Generate a strategy from a sentence (saved in generated/)
@@ -164,6 +171,7 @@ generate_strategy.py  plain English -> Backtrader code (Groq API, prompt with Ba
 validate_strategy.py  the four stages, run in a separate process with a time limit
 batch_run.py          many tasks x many models -> runs/results.csv and runs/summary.csv
 tasks.json            the 16 task descriptions with difficulty levels
+market_data.py        live prices, oil news and latest price history
 app.py                Strategy Lab, the Streamlit report
 runs/                 saved experiment outputs (code per model and task, results, summary)
 data/                 created by prepare_data.py (not committed)
